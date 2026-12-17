@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Rendered media and audio (regenerable, large)
+*.mp4
+*.mov
+*.mp3
+*.wav
+*.srt
+*.jpg
+*.png
+output/
+renders/
+
+# Secrets and local config — never commit
+.env
+*.env
+credentials*
+*secret*
+*.pem
+*.key
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
