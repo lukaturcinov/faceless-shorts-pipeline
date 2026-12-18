@@ -84,3 +84,6 @@ channel. No third-party footage, images or text are reused. Facts are
 checked against sources before production, and numbers shown on screen are
 calculated, not guessed. AI-generated voiceover is disclosed to the
 platform where required.
+
+## Get the Starter Kit
+Want the full system — 12-chapter guide, templates, 30 topic ideas and production checklist? Get the Faceless Shorts Starter Kit ($19): https://turcinov0.gumroad.com/l/qvsqsp
