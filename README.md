@@ -32,7 +32,8 @@ anything is published.
    move with the narration. See
    [`examples/render_hydraulics_short.py`](examples/render_hydraulics_short.py).
 5. **Voiceover** — an AI voice reads the script in English; scene timings
-   are derived from the narration so visuals and captions stay in sync.
+   are derived from the narration so visuals and captions stay in sync. (The
+   included example uses fixed timings.)
 6. **Render** — frames are streamed into ffmpeg (H.264 + AAC), captions are
    burned in, a progress bar is added, and an `.srt` subtitle file is
    produced alongside. Output is verified (resolution, duration, audio,
@@ -75,7 +76,9 @@ python examples/render_hydraulics_short.py hydraulics.mp4 --audio voiceover.mp3
 ```
 
 Requirements: Python 3.10+, Pillow, ffmpeg on PATH, and a TrueType font
-(DejaVu Sans by default; override with `FONT_BOLD` / `FONT_REGULAR`).
+(DejaVu Sans, or Arial on macOS and Windows; override with `FONT_BOLD` /
+`FONT_REGULAR`). A voiceover shorter than the video is padded with silence;
+one more than half a second longer is rejected.
 
 ## Content policy
 
