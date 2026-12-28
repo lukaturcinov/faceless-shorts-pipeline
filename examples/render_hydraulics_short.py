@@ -10,14 +10,16 @@ Usage:
     python examples/render_hydraulics_short.py output.mp4 [--audio voiceover.mp3]
 
 Without --audio the render is silent; with it, the voiceover track is muxed
-in with ffmpeg. Requires ffmpeg on PATH and Pillow (see requirements.txt).
+in with ffmpeg: shorter audio is padded with silence, longer audio is
+rejected. Requires ffmpeg and ffprobe on PATH and Pillow (see requirements.txt).
 
-Fonts default to DejaVu Sans (bundled with most Linux distributions).
+Fonts default to DejaVu Sans or, on macOS and Windows, Arial.
 Override with the FONT_BOLD / FONT_REGULAR environment variables.
 """
 import argparse
 import math
 import os
+import shutil
 import subprocess
 import sys
 
@@ -27,15 +29,35 @@ W, H, FPS = 1080, 1920, 30
 BG = (13, 20, 32); STEEL = (148, 170, 196); DARK = (32, 45, 66)
 OIL = (255, 170, 0); OIL2 = (255, 205, 70); WHITE = (245, 248, 252)
 MUTED = (160, 178, 200); RED = (255, 92, 92); GREEN = (80, 220, 160)
-FB = os.environ.get("FONT_BOLD", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
-FR = os.environ.get("FONT_REGULAR", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+
+
+def find_font(env, *candidates):
+    """Return the font named by env, else the first candidate that exists."""
+    if env in os.environ:
+        return os.environ[env]
+    return next((c for c in candidates if os.path.exists(c)), candidates[0])
+
+
+FB = find_font("FONT_BOLD",
+               "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+               "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+               "C:/Windows/Fonts/arialbd.ttf")
+FR = find_font("FONT_REGULAR",
+               "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+               "/System/Library/Fonts/Supplemental/Arial.ttf",
+               "C:/Windows/Fonts/arial.ttf")
 
 
 def font(sz, bold=True):
-    return ImageFont.truetype(FB if bold else FR, sz)
+    path = FB if bold else FR
+    try:
+        return ImageFont.truetype(path, sz)
+    except OSError:
+        sys.exit(f"cannot load font {path!r}: set FONT_BOLD / FONT_REGULAR")
+
 
 SCENES = [  # (duration_s, caption)
-    (4.2, "This excavator lifts ten tons. No cables. No gears. Just oil."),
+    (4.2, "This excavator lifts ten tons. No cables or gears lifting this arm. Just oil."),
     (8.0, "Inside this cylinder is a piston. Pump oil in under pressure, and the piston has nowhere to go but out."),
     (8.8, "Pressure times area equals force. At 300 bar on a piston this size, that's over 20 tons of push — from liquid alone."),
     (6.9, "A valve decides which side the oil enters. That one decision extends the arm, or pulls it back."),
@@ -48,7 +70,9 @@ def wrap(draw, text, f, maxw):
     for w in words:
         t = (cur + " " + w).strip()
         if draw.textlength(t, font=f) <= maxw: cur = t
-        else: lines.append(cur); cur = w
+        else:
+            if cur: lines.append(cur)
+            cur = w
     if cur: lines.append(cur)
     return lines
 
@@ -100,12 +124,12 @@ def excavator(draw, lift):  # lift 0..1
     draw.text((tx - draw.textlength(t, font=f)/2, ty + 105), t, font=f, fill=WHITE)
 
 def cylinder_scene(draw, p):  # piston extends with p
-    x0, y0, x1, y1 = 140, 760, 940, 1010
+    x0, y0, x1, y1 = 140, 760, 700, 1010
     draw.rounded_rectangle([x0, y0, x1, y1], 30, outline=STEEL, width=10)
-    px = x0 + 180 + 380 * p
+    px = x0 + 180 + 220 * p
     draw.rectangle([x0 + 8, y0 + 8, px, y1 - 8], fill=OIL)          # pressurised oil
     draw.rectangle([px, y0 + 8, px + 70, y1 - 8], fill=WHITE)       # piston
-    draw.rectangle([px + 70, (y0+y1)/2 - 34, x1 + 60, (y0+y1)/2 + 34], fill=STEEL)  # rod
+    draw.rectangle([px + 70, (y0+y1)/2 - 34, px + 500, (y0+y1)/2 + 34], fill=STEEL)  # rod
     f = font(50)
     draw.text((x0 + 30, y0 - 90), "OIL IN", font=f, fill=OIL2)
     draw.polygon([(x0+90, y0-20), (x0+150, y0-20), (x0+120, y0+34)], fill=OIL)
@@ -174,26 +198,56 @@ def frame(t):
     d.rectangle([0, H-14, W * t / TOTAL, H], fill=OIL)
     return img
 
+def audio_seconds(path):
+    """Duration of an audio file in seconds; exits if it cannot be read."""
+    res = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0",
+         "-show_entries", "stream=codec_type:format=duration",
+         "-of", "default=noprint_wrappers=1", path],
+        capture_output=True, text=True)
+    info = dict(ln.split("=", 1) for ln in res.stdout.splitlines() if "=" in ln)
+    try:
+        if res.returncode == 0 and info["codec_type"] == "audio":
+            return float(info["duration"])
+    except (KeyError, ValueError):
+        pass
+    sys.exit(f"cannot read audio from {path!r} {res.stderr.strip()}")
+
+
 def render(out, audio=None):
     """Stream PIL frames into ffmpeg; optionally mux a voiceover track."""
-    cmd = ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+    for tool in ["ffmpeg", "ffprobe"] if audio else ["ffmpeg"]:
+        if shutil.which(tool) is None:
+            sys.exit(f"{tool} not found: install it and add it to PATH")
+    n = round(TOTAL * FPS)
+    if audio:
+        length = audio_seconds(audio)
+        # half a second of slack for encoder padding
+        if length > TOTAL + 0.5:
+            sys.exit(f"voiceover is {length:.1f}s, video is {TOTAL:.1f}s: "
+                     "shorten the audio or lengthen SCENES")
+    first = frame(0)  # fail on font problems before ffmpeg starts
+    cmd = ["ffmpeg", "-loglevel", "error", "-y",
+           "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
     if audio:
         cmd += ["-i", audio, "-map", "0:v", "-map", "1:a",
-                "-c:a", "aac", "-shortest"]
+                "-c:a", "aac", "-af", "apad", "-shortest"]
     else:
         cmd += ["-an"]
     cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p",
             "-crf", "19", "-preset", "medium", out]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL)
-    n = int(TOTAL * FPS)
-    for i in range(n):
-        proc.stdin.write(frame(i / FPS).tobytes())
-    proc.stdin.close()
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    try:
+        proc.stdin.write(first.tobytes())
+        for i in range(1, n):
+            proc.stdin.write(frame(i / FPS).tobytes())
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass  # ffmpeg exited early; its error is already on stderr
     if proc.wait() != 0:
-        sys.exit("ffmpeg failed — is it installed and on PATH?")
-    print("rendered", out, "frames", n, "duration", TOTAL)
+        sys.exit("ffmpeg failed (see the error above)")
+    print("rendered", out, "frames", n, "duration", round(n / FPS, 2))
 
 
 def main():
